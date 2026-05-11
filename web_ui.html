@@ -1,0 +1,660 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Local Video Cache Player</title>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.20"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #111;
+      color: #eee;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    .bar {
+      padding: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      background: #1f1f1f;
+      border-bottom: 1px solid #333;
+    }
+    input, select {
+      padding: 6px 8px;
+      font-size: 14px;
+      background: #222;
+      color: #eee;
+      border: 1px solid #555;
+      border-radius: 4px;
+    }
+    input[type="number"] { width: 82px; }
+    #url { min-width: 520px; flex: 1; }
+    #referer { min-width: 260px; flex: 0.6; }
+    button {
+      padding: 7px 12px;
+      cursor: pointer;
+      border: 1px solid #555;
+      border-radius: 4px;
+      background: #2b2b2b;
+      color: #eee;
+    }
+    button:hover { background: #3a3a3a; }
+    label {
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .dashboard {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+      padding: 6px 8px;
+      background: #0d0d0d;
+      border-bottom: 1px solid #262626;
+    }
+
+    .metric {
+      padding: 8px 10px;
+      background: linear-gradient(180deg, #242424, #191919);
+      border: 1px solid #3a3a3a;
+      border-radius: 8px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+      min-width: 0;
+    }
+
+    .metric-title {
+      font-size: 11px;
+      color: #9ea4ad;
+      margin-bottom: 4px;
+    }
+
+    .metric-value {
+      font-size: 16px;
+      font-weight: 800;
+      color: #fff;
+      line-height: 1.2;
+      word-break: break-all;
+    }
+
+    .metric-sub {
+      margin-top: 4px;
+      font-size: 11px;
+      color: #8b949e;
+    }
+
+    .metric-actions {
+      margin-top: 6px;
+      display: flex;
+      justify-content: flex-start;
+    }
+
+    .metric-actions button {
+      padding: 5px 8px;
+      font-size: 11px;
+    }
+
+    .metric-hot {
+      border-color: #2f6f49;
+      background: linear-gradient(180deg, #1c2a22, #151b17);
+    }
+
+    .metric-hot .metric-value {
+      color: #7ee787;
+    }
+
+    .metric-cold {
+      border-color: #285b7a;
+      background: linear-gradient(180deg, #18242d, #131a20);
+    }
+
+    .metric-cold .metric-value {
+      color: #79c0ff;
+    }
+
+    .metric-proxy .metric-value {
+      font-size: 13px;
+      font-weight: 700;
+      color: #f0f6fc;
+    }
+
+    .proxy-controls {
+      margin-top: 6px;
+      display: grid;
+      grid-template-columns: 90px 1fr auto;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .proxy-controls select,
+    .proxy-controls input {
+      width: 100%;
+      min-width: 0;
+      padding: 5px 7px;
+      font-size: 12px;
+    }
+
+    .proxy-controls button {
+      padding: 6px 10px;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    .proxy-extra {
+      margin-top: 6px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: #c9d1d9;
+    }
+
+    @media (max-width: 700px) {
+      .dashboard {
+        grid-template-columns: 1fr;
+      }
+
+      .metric-value {
+        font-size: 15px;
+      }
+
+      .proxy-controls {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    video {
+    width: 100vw;
+    height: calc(100vh - 255px);
+    min-height: 320px;
+    background: black;
+    display: block;
+    }
+    #stat, #log {
+      padding: 8px 12px;
+      font-family: Consolas, ui-monospace, SFMono-Regular, monospace;
+      font-size: 13px;
+      white-space: pre-wrap;
+      background: #181818;
+      border-top: 1px solid #333;
+    }
+    #log {
+      height: 120px;
+      overflow: auto;
+      color: #bbb;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="bar">
+    <input id="url" placeholder="粘贴 m3u8 或 mp4 地址" />
+
+    <label>
+      mode
+      <select id="mode">
+        <option value="auto">auto</option>
+        <option value="hls">hls/m3u8</option>
+        <option value="mp4">mp4/range</option>
+      </select>
+    </label>
+
+    <label>
+      cache MB
+      <input id="cacheMb" type="number" value="1024" min="64" max="16384" />
+    </label>
+
+    <label>
+      concurrency
+      <input id="concurrency" type="number" value="6" min="1" max="32" />
+    </label>
+
+    <label>
+      HLS prefetch frags
+      <input id="hlsPrefetchFrags" type="number" value="80" min="0" max="1000" />
+    </label>
+
+    <label>
+      MP4 chunk MB
+      <input id="mp4ChunkMb" type="number" value="4" min="1" max="64" />
+    </label>
+
+    <label>
+      MP4 prefetch MB
+      <input id="mp4PrefetchMb" type="number" value="256" min="0" max="8192" />
+    </label>
+
+    <input id="referer" placeholder="可选 Referer，例如原网页地址" />
+
+    <button onclick="play()">Play</button>
+    <button onclick="copyProxyUrl()">Copy proxy URL</button>
+    <button onclick="clearLog()">Clear log</button>
+  </div>
+
+  <div id="dashboard" class="dashboard">
+    <div class="metric metric-hot">
+      <div class="metric-title">当前总下载速率</div>
+      <div class="metric-value" id="speedMetric">0.00 MB/s</div>
+      <div class="metric-sub">远端 -> 本地代理</div>
+    </div>
+
+    <div class="metric metric-cold">
+      <div class="metric-title">已缓存大小</div>
+      <div class="metric-value" id="cacheMetric">0 MB</div>
+      <div class="metric-sub">当前磁盘缓存</div>
+      <div class="metric-actions">
+        <button onclick="clearCache()">Clear cache</button>
+      </div>
+    </div>
+
+    <div class="metric metric-proxy">
+      <div class="metric-title">代理设置</div>
+      <div class="metric-value" id="proxyMetric">__CURRENT_PROXY__</div>
+      <div class="metric-sub" id="proxyMetricSub">当前使用的代理</div>
+      <div class="proxy-controls">
+        <select id="proxyMode">
+          <option value="system">系统</option>
+          <option value="direct">直连</option>
+          <option value="custom">自定义</option>
+        </select>
+        <input id="proxyCustomUrl" placeholder="http://127.0.0.1:7890 或 socks5://127.0.0.1:1080" />
+        <button onclick="saveProxyConfig()">应用</button>
+      </div>
+      <label class="proxy-extra">
+        <input id="autoExitEnabled" type="checkbox" checked />
+        关闭网页后自动退出服务
+      </label>
+    </div>
+  </div>
+
+    <video id="video" controls></video>
+    <div id="stat"></div>
+    <div id="log"></div>
+
+<script>
+const video = document.getElementById("video");
+const stat = document.getElementById("stat");
+const logBox = document.getElementById("log");
+
+const speedMetric = document.getElementById("speedMetric");
+const cacheMetric = document.getElementById("cacheMetric");
+const proxyMetric = document.getElementById("proxyMetric");
+const proxyMetricSub = document.getElementById("proxyMetricSub");
+const proxyMode = document.getElementById("proxyMode");
+const proxyCustomUrl = document.getElementById("proxyCustomUrl");
+const autoExitEnabled = document.getElementById("autoExitEnabled");
+
+let hls = null;
+let currentMode = "";
+let currentProxyUrl = "";
+const pageClientId = (() => {
+  const key = "hlsProxyPageClientId";
+  const existing = sessionStorage.getItem(key);
+  if (existing) return existing;
+  const value = (self.crypto && self.crypto.randomUUID)
+    ? self.crypto.randomUUID()
+    : `page-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  sessionStorage.setItem(key, value);
+  return value;
+})();
+
+let lastTotalRemoteBytes = null;
+let lastStatsTime = null;
+let currentDownloadSpeedMBps = 0;
+
+function log(...args) {
+  const text = args.join(" ");
+  console.log(...args);
+  logBox.textContent += `[${new Date().toLocaleTimeString()}] ${text}\n`;
+  logBox.scrollTop = logBox.scrollHeight;
+}
+
+function clearLog() {
+  logBox.textContent = "";
+}
+
+function updateProxyInputs() {
+  proxyCustomUrl.disabled = proxyMode.value !== "custom";
+}
+
+function applyProxyConfigView(data) {
+  proxyMode.value = data.mode || "system";
+  proxyCustomUrl.value = data.custom_url || "";
+  proxyMetric.textContent = data.current_proxy || "direct";
+  proxyMetricSub.textContent = data.mode_label || "当前使用的代理";
+  autoExitEnabled.checked = data.auto_exit_enabled !== false;
+  updateProxyInputs();
+}
+
+async function refreshProxyConfig() {
+  try {
+    const res = await fetch("/proxy/config", { cache: "no-store" });
+    const data = await res.json();
+    applyProxyConfigView(data);
+  } catch (err) {
+    log("load proxy config failed:", err.message);
+  }
+}
+
+async function saveProxyConfig() {
+  try {
+    const res = await fetch("/proxy/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: proxyMode.value,
+          custom_url: proxyCustomUrl.value.trim(),
+          auto_exit_enabled: autoExitEnabled.checked,
+        }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
+    applyProxyConfigView(data);
+    log(`proxy updated: ${data.current_proxy}`);
+  } catch (err) {
+    log("save proxy config failed:", err.message);
+    alert(`save proxy config failed: ${err.message}`);
+  }
+}
+
+async function postClientState(path) {
+  try {
+    await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client_id: pageClientId }),
+      keepalive: true,
+    });
+  } catch (_) {
+  }
+}
+
+function sendClientBeacon(path) {
+  try {
+    const blob = new Blob(
+      [JSON.stringify({ client_id: pageClientId })],
+      { type: "application/json" },
+    );
+    navigator.sendBeacon(path, blob);
+  } catch (_) {
+  }
+}
+
+async function clearCache() {
+  try {
+    const res = await fetch("/cache/clear", { method: "POST" });
+    const data = await res.json();
+    lastTotalRemoteBytes = null;
+    currentDownloadSpeedMBps = 0;
+    speedMetric.textContent = "0.00 MB/s";
+    cacheMetric.textContent = "0 MB";
+    stat.textContent = "总下载速率: 0.00 MB/s\n已缓存大小: 0 MB\n当前缓冲秒数: 0.0 s";
+    log(data.message || "cache cleared");
+  } catch (err) {
+    log("clear cache failed:", err.message);
+    alert(`clear cache failed: ${err.message}`);
+  }
+}
+
+function getRawUrl() {
+  return document.getElementById("url").value.trim();
+}
+
+function detectMode(url) {
+  const selected = document.getElementById("mode").value;
+  if (selected !== "auto") return selected;
+
+  if (/\.m3u8(\?|#|$)/i.test(url)) return "hls";
+  if (/\.mp4(\?|#|$)/i.test(url)) return "mp4";
+
+  return "mp4";
+}
+
+function buildHlsUrl() {
+  const url = getRawUrl();
+  const cacheMb = document.getElementById("cacheMb").value;
+  const prefetchFrags = document.getElementById("hlsPrefetchFrags").value;
+  const concurrency = document.getElementById("concurrency").value;
+  const referer = document.getElementById("referer").value.trim();
+
+  return `/hls/playlist?url=${encodeURIComponent(url)}&cache_mb=${cacheMb}&prefetch_frags=${prefetchFrags}&concurrency=${concurrency}&referer=${encodeURIComponent(referer)}`;
+}
+
+function buildMp4Url() {
+  const url = getRawUrl();
+  const cacheMb = document.getElementById("cacheMb").value;
+  const chunkMb = document.getElementById("mp4ChunkMb").value;
+  const prefetchMb = document.getElementById("mp4PrefetchMb").value;
+  const concurrency = document.getElementById("concurrency").value;
+  const referer = document.getElementById("referer").value.trim();
+
+  return `/mp4/video?url=${encodeURIComponent(url)}&cache_mb=${cacheMb}&chunk_mb=${chunkMb}&prefetch_mb=${prefetchMb}&concurrency=${concurrency}&referer=${encodeURIComponent(referer)}`;
+}
+
+function play() {
+  const raw = getRawUrl();
+  if (!raw) {
+    alert("请先粘贴视频 URL");
+    return;
+  }
+
+  const mode = detectMode(raw);
+  currentMode = mode;
+
+  if (hls) {
+    hls.destroy();
+    hls = null;
+  }
+
+  video.removeAttribute("src");
+  video.load();
+
+  if (mode === "hls") {
+    const src = buildHlsUrl();
+    currentProxyUrl = location.origin + src;
+
+    log("mode=hls");
+    log("proxy:", currentProxyUrl);
+
+    if (!Hls.isSupported()) {
+      video.src = src;
+      video.play().catch(err => log("native hls play failed:", err.message));
+      return;
+    }
+
+    hls = new Hls({
+      maxBufferLength: 300,
+      maxMaxBufferLength: 600,
+      maxBufferSize: 1024 * 1024 * 1024,
+      backBufferLength: 30,
+      enableWorker: true,
+      lowLatencyMode: false,
+    });
+
+    hls.attachMedia(video);
+
+    hls.on(Hls.Events.MEDIA_ATTACHED, () => {
+      hls.loadSource(src);
+    });
+
+    hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
+      log("HLS MANIFEST_PARSED", `levels=${data.levels.length}`);
+      video.play().catch(err => log("play failed:", err.message));
+    });
+
+    hls.on(Hls.Events.LEVEL_LOADED, (_, data) => {
+      const d = data.details;
+      log("HLS LEVEL_LOADED", `fragments=${d.fragments.length}`, `live=${d.live}`, `duration=${d.totalduration}`);
+    });
+
+    hls.on(Hls.Events.FRAG_LOADED, (_, data) => {
+      const sn = data.frag ? data.frag.sn : "?";
+      const loaded = data.stats && data.stats.loaded ? data.stats.loaded : 0;
+      if (sn === 0 || sn % 20 === 0) {
+        log("HLS FRAG_LOADED", `sn=${sn}`, `${(loaded / 1024 / 1024).toFixed(2)}MB`);
+      }
+    });
+
+    hls.on(Hls.Events.ERROR, (_, data) => {
+      log("HLS ERROR", `type=${data.type}`, `details=${data.details}`, `fatal=${data.fatal}`);
+      if (data.fatal) {
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
+        else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+      }
+    });
+
+  } else {
+    const src = buildMp4Url();
+    currentProxyUrl = location.origin + src;
+
+    log("mode=mp4");
+    log("proxy:", currentProxyUrl);
+
+    video.src = src + `&t=${Date.now()}`;
+    video.play().catch(err => log("mp4 play failed:", err.message));
+  }
+}
+
+async function copyProxyUrl() {
+  if (!currentProxyUrl) {
+    const raw = getRawUrl();
+    if (!raw) {
+      alert("请先粘贴视频 URL");
+      return;
+    }
+    const mode = detectMode(raw);
+    currentProxyUrl = location.origin + (mode === "hls" ? buildHlsUrl() : buildMp4Url());
+  }
+
+  await navigator.clipboard.writeText(currentProxyUrl);
+  log("copied:", currentProxyUrl);
+}
+
+function getBufferedAhead() {
+  let ahead = 0;
+  for (let i = 0; i < video.buffered.length; i++) {
+    const s = video.buffered.start(i);
+    const e = video.buffered.end(i);
+    if (s <= video.currentTime && e >= video.currentTime) {
+      ahead = e - video.currentTime;
+      break;
+    }
+  }
+  return ahead;
+}
+
+function getBufferedRangesText() {
+  const ranges = [];
+  for (let i = 0; i < video.buffered.length; i++) {
+    ranges.push(`[${video.buffered.start(i).toFixed(1)}, ${video.buffered.end(i).toFixed(1)}]`);
+  }
+  return ranges.join(" ");
+}
+
+function sumProxyField(proxy, field) {
+  if (!Array.isArray(proxy)) return 0;
+
+  return proxy.reduce((sum, item) => {
+    const v = Number(item[field] || 0);
+    return sum + (Number.isFinite(v) ? v : 0);
+  }, 0);
+}
+
+function formatMB(x) {
+  if (!Number.isFinite(x)) return "0 MB";
+
+  if (x >= 1024) {
+    return `${(x / 1024).toFixed(2)} GB`;
+  }
+
+  return `${x.toFixed(1)} MB`;
+}
+
+function formatSpeed(x) {
+  if (!Number.isFinite(x) || x < 0) return "0.00 MB/s";
+
+  if (x >= 1024) {
+    return `${(x / 1024).toFixed(2)} GB/s`;
+  }
+
+  return `${x.toFixed(2)} MB/s`;
+}
+
+function getLatestProxyError(proxy) {
+  if (!Array.isArray(proxy)) return "";
+
+  for (const item of proxy) {
+    if (item && item.last_error) return item.last_error;
+  }
+
+  return "";
+}
+
+function updateDashboard(proxy) {
+  const now = performance.now();
+
+  const totalRemoteBytes = sumProxyField(proxy, "bytes_from_remote");
+  const totalCacheBytes = sumProxyField(proxy, "cache_used_bytes");
+
+  if (lastTotalRemoteBytes !== null && lastStatsTime !== null) {
+    const dt = (now - lastStatsTime) / 1000;
+    if (dt > 0) {
+      currentDownloadSpeedMBps = ((totalRemoteBytes - lastTotalRemoteBytes) / 1024 / 1024) / dt;
+    }
+  }
+
+  lastTotalRemoteBytes = totalRemoteBytes;
+  lastStatsTime = now;
+
+  speedMetric.textContent = formatSpeed(currentDownloadSpeedMBps);
+  cacheMetric.textContent = formatMB(totalCacheBytes / 1024 / 1024);
+}
+async function updateStats() {
+  let proxy = null;
+
+  try {
+    const res = await fetch("/status", { cache: "no-store" });
+    proxy = await res.json();
+  } catch (e) {
+    proxy = { error: e.message };
+  }
+
+  updateDashboard(proxy);
+
+  const totalRemoteMb = Array.isArray(proxy)
+    ? sumProxyField(proxy, "bytes_from_remote") / 1024 / 1024
+    : 0;
+
+  const totalCacheMb = Array.isArray(proxy)
+    ? sumProxyField(proxy, "cache_used_bytes") / 1024 / 1024
+    : 0;
+
+  const latestError = proxy && proxy.error ? proxy.error : getLatestProxyError(proxy);
+
+  const lines = [
+    `总下载速率: ${formatSpeed(currentDownloadSpeedMBps)}`,
+    `已缓存大小: ${formatMB(totalCacheMb)}`,
+    `当前缓冲秒数: ${getBufferedAhead().toFixed(1)} s`,
+  ];
+
+  if (latestError) {
+    lines.push(`错误: ${latestError}`);
+  }
+
+  stat.textContent = lines.join("\n");
+}
+
+setInterval(updateStats, 1000);
+proxyMode.addEventListener("change", updateProxyInputs);
+refreshProxyConfig();
+postClientState("/client/open");
+setInterval(() => postClientState("/client/ping"), 5000);
+window.addEventListener("pagehide", () => sendClientBeacon("/client/close"));
+window.addEventListener("beforeunload", () => sendClientBeacon("/client/close"));
+</script>
+</body>
+</html>
